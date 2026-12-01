@@ -1,0 +1,269 @@
+// E-35: PRAXIS runs on the phone too (C-111) -- no node:*, no fs, and nothing imported from the companion.
+// TYPES and TENANCIES (the user, 2026-11-29 and 2026-11-30; companion docs/PROJECTS.md 14). The first layer is the TYPE
+// of management -- Project, Life, Recipe -- not a list of projects. A type is a FORM with a tenancy block: what its item
+// is called (a kind's title), its states (each in one of the four phases), what each level of space is called, its RUN
+// MODE and the parts it switches on. A TENANCY is a tree of spaces made from one type:
+//
+//   inherited    a space under another takes its form, words and mode as they stand there
+//   own words    any level may call a kind or a state by another word, or set another run mode, for itself and every
+//                space under it (reword); it keeps them as `tenancy.own`, so a change above is carried down again
+//                without losing them
+//   structure    kinds, states and fields change only at the root (retype), and never drop one an item still uses
+//
+// Each space holds its form RESOLVED (the engine checks items against the whole form), so the phone, the hub and the
+// site read a space alike. Nothing here changes the event format: a form is a value, and a build that does not know the
+// tenancy block keeps and folds it as it is.
+
+import type { By, Praxis, Reach, Space } from "./engine.js";
+import { checkForm, PHASES, type Form, type Own, type Phase } from "./form.js";
+
+/** what is wrong with a form as a TYPE, or [] when nothing is */
+export function checkType(f: Form): string[] {
+  const out = checkForm(f);
+  if (!f || typeof f !== "object" || f.tenancy === undefined) out.push("a type needs a tenancy block");
+  return out;
+}
+
+const mustType = (f: Form) => {
+  const problems = checkType(f);
+  if (problems.length) throw new Error(`the type: ${problems.join("; ")}`);
+};
+
+/** a base form with a space's own words and mode laid over it; the base is left as it was */
+export function resolve(base: Form, own?: Own): Form {
+  const f = structuredClone(base);
+  if (!f.tenancy) throw new Error("only a type's form is resolved");
+  delete f.tenancy.own;
+  if (!own || (own.mode === undefined && own.words === undefined)) return f;
+  f.tenancy.own = structuredClone(own);
+  if (own.mode !== undefined) f.tenancy.mode = own.mode;
+  const w = own.words ?? {};
+  for (const [k, title] of Object.entries(w.kinds ?? {})) if (f.kinds[k]) f.kinds[k].title = title;
+  for (const [k, states] of Object.entries(w.states ?? {}))
+    for (const s of f.kinds[k]?.states ?? []) if (states[s.name] !== undefined) s.title = states[s.name];
+  if (w.levels !== undefined) f.tenancy.levels = [...w.levels];
+  return f;
+}
+
+const live = (px: Praxis) => px.spaces().filter((s) => !s.archived);
+const typed = (s: Space | null): s is Space & { form: Form } => !!s?.form?.tenancy;
+const children = (px: Praxis, id: string) => live(px).filter((s) => s.parent === id && typed(s));
+
+/** the roots of every tenancy this replica holds */
+export function tenancies(px: Praxis): Space[] {
+  return live(px).filter((s) => typed(s) && !typed(s.parent ? px.space(s.parent) : null));
+}
+
+/** a space's depth in its tenancy: 0 at the root */
+export function levelOf(px: Praxis, space: string): number {
+  let n = 0;
+  for (let s = px.space(space), seen = new Set<string>(); s?.parent && typed(px.space(s.parent)) && !seen.has(s.id); n++) {
+    seen.add(s.id);
+    s = px.space(s.parent);
+  }
+  return n;
+}
+
+/** the root of the tenancy a space is in */
+export function rootOf(px: Praxis, space: string): string {
+  let s = px.space(space);
+  if (!typed(s)) throw new Error(`${space} is not in a tenancy`);
+  for (const seen = new Set<string>(); s.parent && typed(px.space(s.parent)) && !seen.has(s.id);) {
+    seen.add(s.id);
+    s = px.space(s.parent)!;
+  }
+  return s.id;
+}
+
+/** a TENANCY made from a type: its root space */
+export function makeTenancy(px: Praxis, type: Form, o: { title: string; prefix?: string; reach?: Reach } & By): string {
+  mustType(type);
+  return px.makeSpace({ title: o.title, prefix: o.prefix, reach: o.reach, form: resolve(type), actor: o.actor });
+}
+
+/** a level under a space of a tenancy, inheriting its form, words and mode; refused past the type's levels */
+export function makeLevel(px: Praxis, parent: string, o: { title: string; prefix?: string } & By): string {
+  const p = px.space(parent);
+  if (!typed(p)) throw new Error(`${parent} is not in a tenancy`);
+  const levels = p.form.tenancy!.levels;
+  if (levelOf(px, parent) + 1 >= levels.length)
+    throw new Error(`${p.form.tenancy!.type} has ${levels.length} levels (${levels.join(", ")}); ${p.title} is the last`);
+  return px.makeSpace({ title: o.title, prefix: o.prefix, reach: p.reach, parent, form: resolve(p.form), actor: o.actor });
+}
+
+/** the form a space's parent hands down: the parent's own, resolved (or, at the root, the type it stands on) */
+function baseOf(px: Praxis, s: Space & { form: Form }): Form {
+  const p = s.parent ? px.space(s.parent) : null;
+  return typed(p) ? p.form : resolve(s.form);        // at the root, its form without its own words is the type
+}
+
+/** a space's own words and run mode, carried down to every space under it */
+export function reword(px: Praxis, space: string, own: Own, o: By = {}) {
+  const s = px.space(space);
+  if (!typed(s)) throw new Error(`${space} is not in a tenancy`);
+  const base = baseOf(px, s);
+  if (own.words?.levels !== undefined && own.words.levels.length !== base.tenancy!.levels.length)
+    throw new Error(`the levels are renamed, not added or taken away: ${base.tenancy!.levels.length} names`);
+  const next = resolve(base, own);
+  const problems = checkForm(next);
+  if (problems.length) throw new Error(`the words: ${problems.join("; ")}`);
+  px.transaction(() => { px.adopt(space, next, o); carry(px, space, o); });
+}
+
+/** a new structure for a tenancy, at its root -- carried to every space, each keeping its own words */
+export function retype(px: Praxis, root: string, type: Form, o: By = {}) {
+  mustType(type);
+  const r = px.space(root);
+  if (!typed(r)) throw new Error(`${root} is not in a tenancy`);
+  if (rootOf(px, root) !== root) throw new Error("a tenancy's kinds and states change at its root");
+  const all = [root, ...under(px, root)];
+  for (const id of all) for (const it of px.items(id))
+    if (it.space === id && (!type.kinds[it.kind] || (it.state !== null && !type.kinds[it.kind].states.some((x) => x.name === it.state))))
+      throw new Error(`${it.handle} is a ${it.kind} in state ${it.state}, which the type would no longer have`);
+  const next = resolve(type, r.form.tenancy!.own);
+  const problems = checkForm(next);
+  if (problems.length) throw new Error(`the type with ${r.title}'s words: ${problems.join("; ")}`);
+  px.transaction(() => { px.adopt(root, next, o); carry(px, root, o); });
+}
+
+/** every space under one, nearest first */
+function under(px: Praxis, id: string): string[] {
+  const out: string[] = [];
+  for (let at = [id]; at.length;) {
+    at = at.flatMap((x) => children(px, x).map((c) => c.id));
+    out.push(...at);
+  }
+  return out;
+}
+
+/** each space under one re-resolved over its parent, keeping its own words */
+function carry(px: Praxis, from: string, o: By) {
+  for (const c of children(px, from)) {
+    const p = px.space(from)!.form!;
+    px.adopt(c.id, resolve(p, c.form!.tenancy!.own), o);
+    carry(px, c.id, o);
+  }
+}
+
+// ---- the types kept, each an item, so a type has its history and syncs like anything else
+
+/** the form of the space types are kept in */
+export const TYPES: Form = {
+  name: "types",
+  version: 1,
+  kinds: {
+    type: {
+      title: "Type",
+      states: [{ name: "kept", phase: "doing" }, { name: "retired", phase: "aside" }],
+      fields: { form: { type: "long", title: "the type, as a form (JSON)" } },
+    },
+  },
+};
+
+const formOf = (v: unknown): Form | null => {
+  try { const f = JSON.parse(String(v)) as Form; return checkType(f).length ? null : f; } catch { return null; }
+};
+
+/** a type kept in a TYPES space: a type of the same name is rewritten, never kept twice. Returns its item's id. */
+export function saveType(px: Praxis, space: string, type: Form, o: By = {}): string {
+  mustType(type);
+  const name = type.tenancy!.type.trim();
+  const had = px.items(space, { kind: "type" }).find((it) => formOf(it.fields.form)?.tenancy!.type.trim() === name);
+  const json = JSON.stringify(type);
+  return px.transaction(() => {
+    if (had) {
+      if (had.title !== name) px.set(had.id, "title", name, o);
+      if (had.fields.form !== json) px.set(had.id, "form", json, o);
+      if (had.state !== "kept") px.state(had.id, "kept", o);
+      return had.id;
+    }
+    return px.make(space, "type", { title: name, form: json }, o);
+  });
+}
+
+/** the types kept in a space, by name */
+export function types(px: Praxis, space: string): Form[] {
+  return px.items(space, { kind: "type", phase: "doing" }).map((it) => formOf(it.fields.form)).filter((f): f is Form => !!f)
+    .sort((a, b) => a.tenancy!.type.localeCompare(b.tenancy!.type));
+}
+
+/** every state any of these forms uses, by phase and then the most used: what a new type's states are picked from */
+export function statesInUse(forms: Form[]): { name: string; title: string; phase: Phase; count: number }[] {
+  const seen = new Map<string, { name: string; title: string; phase: Phase; count: number }>();
+  for (const f of forms) {
+    const once = new Set<string>();
+    for (const k of Object.values(f.kinds ?? {})) for (const s of k.states ?? []) {
+      const key = `${s.phase}:${s.name}`;
+      if (once.has(key)) continue;
+      once.add(key);
+      const had = seen.get(key);
+      if (had) had.count++;
+      else seen.set(key, { name: s.name, title: s.title ?? s.name, phase: s.phase, count: 1 });
+    }
+  }
+  return [...seen.values()].sort((a, b) => PHASES.indexOf(a.phase) - PHASES.indexOf(b.phase) || b.count - a.count ||
+    a.title.localeCompare(b.title));
+}
+
+// ---- the types offered at first (companion docs/PROJECTS.md 14; every word DRAFT, for the user to change)
+
+const st = (name: string, phase: Phase, title: string) => ({ name, phase, title });
+
+export const STARTER_TYPES: Form[] = [
+  {
+    name: "software-tickets", version: 1,
+    tenancy: { type: "Software Tickets", levels: ["Product", "Project"], mode: "hybrid", components: ["board", "calendar", "points", "breath", "reviews"] },
+    kinds: {
+      job: { title: "Job", prefix: "JOB", points: 5, fields: { description: { type: "long", title: "Description" } },
+        states: [st("backlog", "open", "Backlog"), st("ready", "open", "Ready for Development"), st("in-progress", "doing", "In progress"),
+                 st("review", "doing", "Code Review"), st("closed", "done", "Closed"), st("superseded", "aside", "Superseded")] },
+      bug: { title: "Bug", prefix: "BUG", points: 3, fields: { description: { type: "long", title: "Description" } },
+        states: [st("backlog", "open", "Backlog"), st("in-progress", "doing", "In progress"), st("closed", "done", "Closed"),
+                 st("superseded", "aside", "Superseded")] },
+    },
+  },
+  {
+    name: "life-management", version: 1,
+    tenancy: { type: "Life Management", levels: ["Person", "Area of life", "Five-year plan", "This week"], mode: "human", components: ["calendar", "points", "reviews"] },
+    kinds: {
+      goal: { title: "Goal", points: 20, states: [st("open", "open", "Someday"), st("doing", "doing", "Under way"), st("done", "done", "Reached"), st("aside", "aside", "Set aside")] },
+      step: { title: "Step", points: 1, states: [st("open", "open", "To do"), st("doing", "doing", "Doing"), st("done", "done", "Done"), st("aside", "aside", "Set aside")] },
+      habit: { title: "Habit", points: 2, states: [st("open", "open", "Starting"), st("doing", "doing", "Keeping"), st("aside", "aside", "Resting")] },
+    },
+  },
+  {
+    name: "company", version: 1,
+    tenancy: { type: "Company", levels: ["Company", "Function", "Team", "Project"], mode: "hybrid", components: ["board", "calendar", "points", "breath", "parallax", "reviews"] },
+    kinds: {
+      initiative: { title: "Initiative", points: 20, states: [st("proposed", "open", "Proposed"), st("running", "doing", "Running"), st("landed", "done", "Landed"), st("stopped", "aside", "Stopped")] },
+      task: { title: "Task", points: 3, states: [st("open", "open", "Open"), st("doing", "doing", "Doing"), st("done", "done", "Done"), st("aside", "aside", "Set aside")] },
+      routine: { title: "Routine", fields: { trigger: { type: "text", title: "Trigger" }, done_when: { type: "text", title: "Done when" }, watched_by: { type: "text", title: "Watched by" } },
+        states: [st("draft", "open", "Draft"), st("running", "doing", "Running"), st("stopped", "aside", "Stopped")] },
+    },
+  },
+  {
+    name: "collections", version: 1,
+    tenancy: { type: "Collections", levels: ["Collection", "Shelf"], mode: "human", components: ["board"] },
+    kinds: {
+      entry: { title: "Entry", fields: { link: { type: "text", title: "Link" }, rating: { type: "rating", title: "Rating" } },
+        states: [st("wanted", "open", "Wanted"), st("have", "doing", "Have"), st("loved", "done", "Loved"), st("gone", "aside", "Gone")] },
+    },
+  },
+  {
+    name: "recipe-management", version: 1,
+    tenancy: { type: "Recipe Management", levels: ["Kitchen", "Collection", "Month"], mode: "hybrid", components: ["board", "points"] },
+    kinds: {
+      recipe: { title: "Recipe", prefix: "RECIPE", points: 3,
+        fields: { serves: { type: "number", title: "Serves" }, link: { type: "text", title: "Link" }, method: { type: "long", title: "Method" } },
+        states: [st("idea", "open", "Idea"), st("shopping", "doing", "Shopping"), st("cooking", "doing", "Cooking"), st("tested", "done", "Tested"), st("retired", "aside", "Retired")] },
+    },
+  },
+  {
+    name: "integration-work", version: 1,
+    tenancy: { type: "Integration Work: Enlightening Shadows", levels: ["Person", "The week"], mode: "human", components: ["calendar", "points", "reviews"] },
+    kinds: {
+      practice: { title: "Practice", points: 2, fields: { noticed: { type: "long", title: "What I noticed" } },
+        states: [st("noticed", "open", "Noticed"), st("tending", "doing", "Tending"), st("lit", "done", "Lit"), st("resting", "aside", "Resting")] },
+    },
+  },
+];

@@ -136,6 +136,17 @@ alike: what a daemon has in mind now. `hold()` keeps about seven (`SPAN`), each 
 again; a new one lets go the least rehearsed (`rehearse()` keeps one), and `letGo()` clears them, as the night does once
 it has made its memory. Nothing is paid for holding.
 
+**TYPES and TENANCIES** (`src/tenancy.ts`, E-35, v0.6.0). The first layer is the type of management (Project, Life,
+Recipe), not a list of projects. A type is a form with a `tenancy` block: what its item is called (a kind's title), its
+states (each in one of the four phases), what each level of space is called, its run mode (`human`, `hybrid` or `ai`)
+and the parts it switches on. `makeTenancy()` makes a tenancy's root from a type, and `makeLevel()` makes a space under
+it, up to the type's levels. `reword()` lets any level call a kind or state by another word, or set another run mode, for
+itself and every level under it. `retype()` changes the kinds and states at the root, carrying the change down without
+losing any level's own words. It refuses to drop a kind or state an item still uses. Each space keeps its form resolved,
+so the engine checks items as it always has. `saveType()` and `types()` keep types as items of a `TYPES` space, and
+`statesInUse()` lists the states every type uses, to pick a new type's from. `STARTER_TYPES` are the first six, all
+DRAFT. Nothing here changes the event format: a form is a value, and an older build keeps the tenancy block as it is.
+
 ## Test
 
 Node 22.13 or later: `npm install`, then `npm test` and `npm run typecheck` (GitHub runs both at every push). Every

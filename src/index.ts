@@ -7,8 +7,11 @@ export { local, moveBlobs, push, sync, type Exchange, type Peer } from "./exchan
 export { keepBlob, memoryBlobs, takeBlob, type BlobPeer, type BlobStore, type Hasher } from "./blobs.js";
 export { fromExpo, type Db, type ExpoDatabase, type Statement } from "./db.js";
 export { AT, FORMAT, OPS, PROPOSABLE, checkEnvelope, checkEvent, formatFor, formatOf, isLong, type Long, type Op, type PxEvent } from "./events.js";
-export { CORE, FIELD_TYPES, LINK_TYPES, PHASES, PREFIX, SHORT, checkForm, type FieldDef, type FieldType, type Form, type KindDef,
-  type Phase, type StateDef } from "./form.js";
+export { CORE, COMPONENTS, FIELD_TYPES, LEVELS_MOST, LINK_TYPES, PHASES, PREFIX, RUN_MODES, SHORT, checkForm, type Component,
+  type FieldDef, type FieldType, type Form, type KindDef, type Own, type Phase, type RunMode, type StateDef, type TenancyDef,
+  type Words } from "./form.js";
+export { checkType, levelOf, makeLevel, makeTenancy, resolve, retype, reword, rootOf, saveType, STARTER_TYPES, statesInUse, tenancies,
+  TYPES, types } from "./tenancy.js";
 export { Clock, hlcIso, hlcString, parseHlc, type Hlc } from "./hlc.js";
 export { cryptoRandom, derivedId, HASH, sha256, sha256hex, utf8, uuidTime, uuidv7, type Random } from "./ids.js";
 export { between } from "./position.js";

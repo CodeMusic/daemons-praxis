@@ -30,7 +30,30 @@ export interface Form {
   views?: unknown[];
   rules?: unknown[];
   rewards?: unknown;
+  tenancy?: TenancyDef;               // E-35: a form that is a TYPE, and every space of a tenancy made from one
 }
+
+// E-35 (the user, 2026-11-30): a TYPE of management names what its item is called, its states, its levels and its RUN
+// MODE -- who holds the carrying seats and who the seeing ones. Words and mode are inherited down a tenancy's levels and
+// may be changed at any of them (OWN); structure only at its root (tenancy.ts). All names DRAFT.
+export const RUN_MODES = ["human", "hybrid", "ai"] as const;
+export type RunMode = typeof RUN_MODES[number];
+/** the parts a type switches on */
+export const COMPONENTS = ["board", "calendar", "points", "breath", "parallax", "reviews"] as const;
+export type Component = typeof COMPONENTS[number];
+/** words a level calls things by: a kind's title, a state's title, the levels' names below it */
+export interface Words { kinds?: Record<string, string>; states?: Record<string, Record<string, string>>; levels?: string[] }
+/** what one space of a tenancy changed for itself and every space under it */
+export interface Own { words?: Words; mode?: RunMode }
+export interface TenancyDef {
+  type: string;                       // the type's name as people read it: Recipe Management
+  levels: string[];                   // what each depth of space is called, the root first: Kitchen, Collection, Month
+  mode: RunMode;
+  components: string[];
+  own?: Own;                          // this space's own words and mode, kept so a change above can be carried down again
+}
+/** the most levels a type may have */
+export const LEVELS_MOST = 6;
 
 /** the columns every item has, which the engine indexes; a kind's own fields are everything else */
 export const CORE = ["title", "short", "state", "parent", "position", "points", "virtue", "due", "archived", "handle"] as const;
@@ -70,6 +93,37 @@ export function checkForm(f: unknown): string[] {
       if (!FIELD_TYPES.includes(fd.type)) out.push(`kind ${k}: field ${name}'s type is one of ${FIELD_TYPES.join(", ")}`);
       if (fd.type === "choice" && !(Array.isArray(fd.choices) && fd.choices.length)) out.push(`kind ${k}: field ${name} needs choices`);
     }
+  }
+  if (form.tenancy !== undefined) out.push(...checkTenancy(form));
+  return out;
+}
+
+function checkTenancy(form: Form): string[] {
+  const t = form.tenancy as TenancyDef, out: string[] = [];
+  if (typeof t !== "object" || t === null) return ["a tenancy block is an object"];
+  if (typeof t.type !== "string" || !t.type.trim()) out.push("a type needs a name");
+  const levelsOk = (l: unknown) => Array.isArray(l) && l.length >= 1 && l.length <= LEVELS_MOST && l.every((x) => typeof x === "string" && x.trim());
+  if (!levelsOk(t.levels)) out.push(`a type's levels are 1 to ${LEVELS_MOST} names`);
+  if (!RUN_MODES.includes(t.mode)) out.push(`a run mode is one of ${RUN_MODES.join(", ")}`);
+  if (!Array.isArray(t.components) || t.components.some((c) => !(COMPONENTS as readonly string[]).includes(c)))
+    out.push(`a component is one of ${COMPONENTS.join(", ")}`);
+  const own = t.own;
+  if (own !== undefined) {
+    if (own.mode !== undefined && !RUN_MODES.includes(own.mode)) out.push(`a run mode is one of ${RUN_MODES.join(", ")}`);
+    const w = own.words ?? {};
+    for (const [k, title] of Object.entries(w.kinds ?? {})) {
+      if (!form.kinds?.[k]) out.push(`the words name no kind ${k}`);
+      if (typeof title !== "string" || !title.trim()) out.push(`kind ${k}'s word is a name`);
+    }
+    for (const [k, states] of Object.entries(w.states ?? {})) {
+      const kind = form.kinds?.[k];
+      if (!kind) { out.push(`the words name no kind ${k}`); continue; }
+      for (const [st, title] of Object.entries(states ?? {})) {
+        if (!kind.states?.some((x) => x.name === st)) out.push(`kind ${k} has no state ${st}`);
+        if (typeof title !== "string" || !title.trim()) out.push(`state ${st}'s word is a name`);
+      }
+    }
+    if (w.levels !== undefined && !levelsOk(w.levels)) out.push(`a type's levels are 1 to ${LEVELS_MOST} names`);
   }
   return out;
 }
