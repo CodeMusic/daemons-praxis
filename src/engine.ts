@@ -148,6 +148,9 @@ export class Praxis {
     const moved = was !== FORMAT && !!this.one("SELECT 1 FROM px_events WHERE v > ? LIMIT 1", Math.min(was, FORMAT));
     if (noted !== String(FORMAT)) this.run("INSERT OR REPLACE INTO px_meta (key, value) VALUES ('format', ?)", String(FORMAT));
     if (before || moved || homeless || undated) this.rebuild();
+    // E-11: notes taken back while a build before v0.7.0 kept this database
+    db.exec("PRAGMA secure_delete = ON");
+    for (const r of this.all("SELECT DISTINCT n.id FROM px_notes n JOIN px_events x ON x.item = n.id AND x.op = 'set' AND x.field = 'removed' WHERE n.text != ''")) this.unsay(r.id);
   }
 
   // ---- the database --------------------------------------------------------------------------------------------------
@@ -242,11 +245,17 @@ export class Praxis {
   /** E-11: a note taken back loses its words here, in the tables and in the log itself, whichever of the two came first.
    *  Only a taking back in the note's own space counts, so nobody given one space can empty another's notes. */
   private unsay(note: string) {
-    const r = this.one("SELECT n.at FROM px_notes n JOIN px_events e ON e.id = n.id AND e.op = 'note' WHERE n.id = ? AND EXISTS (SELECT 1 FROM px_writes w " +
-      "JOIN px_events x ON x.id = w.event AND x.space = n.space WHERE w.item = n.id AND w.field = 'removed' AND w.value = 'true')", note);
-    if (!r) return;
+    const n = this.one("SELECT item, at FROM px_notes n WHERE id = ? AND text != '' AND EXISTS (SELECT 1 FROM px_events x WHERE x.item = n.id " +
+      "AND x.op = 'set' AND x.field = 'removed' AND x.value = 'true' AND x.space = n.space AND x.v <= ?)", note, FORMAT);
+    if (!n) return;
+    const value = n.at === null ? { text: "" } : { text: "", at: n.at };
     this.run("UPDATE px_notes SET text = '' WHERE id = ?", note);
-    this.run("UPDATE px_events SET value = ? WHERE id = ?", JSON.stringify(r.at === null ? { text: "" } : { text: "", at: r.at }), note);
+    this.run("UPDATE px_events SET value = ? WHERE id = ? AND op = 'note'", JSON.stringify(value), note);
+    for (const p of this.all("SELECT id, change FROM px_proposals WHERE item = ?", n.item)) if (derivedId("accepted", p.id) === note) {   // one proposed, then accepted
+      const change = JSON.stringify({ ...JSON.parse(p.change), value });
+      this.run("UPDATE px_proposals SET change = ? WHERE id = ?", change, p.id);
+      this.run("UPDATE px_events SET value = ? WHERE id = ?", change, p.id);
+    }
   }
 
   /** a row keyed by its first column, where the earliest event to name that key is the one kept */
@@ -799,7 +808,7 @@ export class Praxis {
    *  otherwise never changed. A build before v0.7.0 goes on showing the note; a backup made before still holds it.) */
   removeNote(note: string, o: By = {}) {
     this.transaction(() => {
-      const n = this.one("SELECT n.space, n.text FROM px_notes n JOIN px_events e ON e.id = n.id AND e.op = 'note' WHERE n.id = ?", note);
+      const n = this.one("SELECT space, text FROM px_notes WHERE id = ?", note);
       if (!n) throw new Error(`no note ${note}`);
       if (n.text !== "") this.emit(n.space, note, "set", "removed", true, o.actor);
     });

@@ -56,3 +56,37 @@ it("is not taken back from another space", () => {
   expect(b.a.px.receive([{ ...taking, space: other, item: b.said }]).applied).toBe(1);
   expect(b.a.px.notes(b.i).map((n) => n.text)).toEqual(["a secret", "plain"]);
 });
+it("takes back one that was proposed and accepted, words and all", () => {
+  const { a, i } = noted(), p = a.px.propose(i, { op: "note", value: { text: "proposed secret" } });
+  a.px.accept(p);
+  const n = a.px.notes(i).find((x) => x.text === "proposed secret")!, before = a.px.missing({});
+  a.px.removeNote(n.id);
+  const after = a.px.missing({}), taking = after.filter((e) => !before.some((x) => x.id === e.id));
+  const whole = (d: DatabaseSync) => held(d) + JSON.stringify(d.prepare("SELECT * FROM px_proposals").all());
+  for (const order of [[before, taking], [taking, before], [after]]) {
+    const b = open();
+    for (const events of order) b.px.receive(events);
+    b.px.rebuild();
+    expect(whole(b.d)).not.toContain("proposed secret");
+    expect(b.px.notes(i).length).toBe(2);
+  }
+  expect(whole(a.d)).not.toContain("proposed secret");
+});
+it("empties, when it is upgraded, what was taken back while an older build kept the database", () => {
+  const { a, i, said } = noted();
+  a.px.removeNote(said);
+  a.d.prepare("UPDATE px_notes SET text = 'a secret' WHERE id = ?").run(said);
+  a.d.prepare("UPDATE px_events SET value = ? WHERE id = ?").run(JSON.stringify({ text: "a secret" }), said);
+  const again = new Praxis(a.d as unknown as Db);
+  expect(again.notes(i).map((n) => n.text)).toEqual(["plain"]);
+  expect(held(a.d)).not.toContain("a secret");
+});
+it("is taken back whatever forged event came first", () => {
+  const { a, i, said } = noted(), before = a.px.missing({});
+  a.px.removeNote(said);
+  const [taking] = a.px.missing({}).slice(-1), b = open();
+  b.px.receive(before);
+  b.px.receive([{ ...taking, id: taking.id.replace(/.$/, (c) => (c === "0" ? "1" : "0")), value: false }]);
+  b.px.receive([taking]);
+  expect(b.px.notes(i).map((n) => n.text)).toEqual(["plain"]);
+});

@@ -23,7 +23,8 @@ to that.
 - **SPACES, KINDS, STATES, FIELDS and FORMS.** A space is made from a form (data: kinds, each with states in four
   phases, open, doing, done and aside, and typed fields). Taking a newer form is an event.
 - **A note can be taken back** (`removeNote(note)`, v0.7.0, E-11): its words leave the tables and the log of every replica that learns
-  of it, the one thing that changes the log. A build before v0.7.0 goes on showing it.
+  of it, the one thing that changes the log. A build before v0.7.0 goes on showing it, until it
+  is upgraded; a sealed relay keeps the encrypted original, and a backup what it had. Anyone who may change a space may take back any note in it.
 - **A note may say when it was written** (`note(item, text, { at })`, v0.3.0), for one brought in from elsewhere: EUDAIMONIA's
   mirror of Redmine keeps each journal's own time this way. A note made here has none; it was written when it was kept.
 - **Handles** (`LIFE-12`) are numbered by the space's keeper, provisional (`LIFE-~a3f2`) until then, kept once given. A
