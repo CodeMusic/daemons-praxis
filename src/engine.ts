@@ -204,7 +204,7 @@ export class Praxis {
         this.first("px_made", ["item", "space", "kind", "event", "actor", "hlc"], [e.item, e.space, v.kind, e.id, e.actor, e.hlc]);
         for (const [f, x] of Object.entries(v)) if (f !== "kind") this.write(e, f, x);
         break;
-      case "set": this.write(e, e.field!, e.value); break;
+      case "set": this.write(e, e.field!, e.value); if (e.field === "removed") this.unsay(e.item); break;
       case "move": this.write(e, "parent", v.parent); this.write(e, "position", v.position); break;
       case "state": this.write(e, "state", e.value); break;
       case "archive": this.write(e, "archived", e.value); break;
@@ -213,7 +213,7 @@ export class Praxis {
         return;
       case "unlink": this.first("px_unlinks", ["link", "event", "actor", "hlc"], [v.link, e.id, e.actor, e.hlc]); return;
       case "note": this.first("px_notes", ["id", "space", "item", "text", "actor", "hlc", "at"],
-        [e.id, e.space, e.item, v.text, e.actor, e.hlc, typeof v.at === "string" ? v.at : null]); return;
+        [e.id, e.space, e.item, v.text, e.actor, e.hlc, typeof v.at === "string" ? v.at : null]); this.unsay(e.id); return;
       case "effort":
         this.first("px_efforts", ["id", "space", "item", "seconds", "note", "actor", "hlc"],
           [e.id, e.space, e.item, v.seconds, str(v.note), e.actor, e.hlc]);
@@ -237,6 +237,16 @@ export class Praxis {
         return;
     }
     this.project(e.item);
+  }
+
+  /** E-11: a note taken back loses its words here, in the tables and in the log itself, whichever of the two came first.
+   *  Only a taking back in the note's own space counts, so nobody given one space can empty another's notes. */
+  private unsay(note: string) {
+    const r = this.one("SELECT n.at FROM px_notes n JOIN px_events e ON e.id = n.id AND e.op = 'note' WHERE n.id = ? AND EXISTS (SELECT 1 FROM px_writes w " +
+      "JOIN px_events x ON x.id = w.event AND x.space = n.space WHERE w.item = n.id AND w.field = 'removed' AND w.value = 'true')", note);
+    if (!r) return;
+    this.run("UPDATE px_notes SET text = '' WHERE id = ?", note);
+    this.run("UPDATE px_events SET value = ? WHERE id = ?", JSON.stringify(r.at === null ? { text: "" } : { text: "", at: r.at }), note);
   }
 
   /** a row keyed by its first column, where the earliest event to name that key is the one kept */
@@ -511,7 +521,7 @@ export class Praxis {
   }
 
   notes(item: string): Note[] {
-    return this.all("SELECT * FROM px_notes WHERE item = ? ORDER BY hlc, id", item)
+    return this.all("SELECT * FROM px_notes WHERE item = ? AND text != '' ORDER BY hlc, id", item)
       .map((r) => ({ id: r.id, text: r.text, actor: r.actor, hlc: r.hlc, at: r.at ?? null }));
   }
 
@@ -783,6 +793,16 @@ export class Praxis {
     if (!text.trim()) throw new Error("a note needs words");
     if (o.at !== undefined && !AT.test(o.at)) throw new Error("a note's at is a time, 2026-11-22T04:10:00Z");
     return this.transaction(() => this.emit(this.must(item).space, item, "note", undefined, o.at === undefined ? { text } : { text, at: o.at }, o.actor).id);
+  }
+
+  /** E-11: a note taken back, for good: no replica that learns of it keeps its words, not even in its log. (The log is
+   *  otherwise never changed. A build before v0.7.0 goes on showing the note; a backup made before still holds it.) */
+  removeNote(note: string, o: By = {}) {
+    this.transaction(() => {
+      const n = this.one("SELECT n.space, n.text FROM px_notes n JOIN px_events e ON e.id = n.id AND e.op = 'note' WHERE n.id = ?", note);
+      if (!n) throw new Error(`no note ${note}`);
+      if (n.text !== "") this.emit(n.space, note, "set", "removed", true, o.actor);
+    });
   }
 
   /** EFFORT: time given to an item */

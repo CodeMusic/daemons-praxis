@@ -15,3 +15,44 @@ it("adds the at column to a database from before it, and folds again", () => {
   again.note(i, "new", { at: "2026-11-01T00:00:00Z" });
   expect(again.notes(i).map((n) => n.at)).toEqual([null, "2026-11-01T00:00:00Z"]);
 });
+
+// E-11 (v0.7.0): a note taken back is gone, wherever it had reached and in whatever order.
+const FORM = { name: "T", version: 1, kinds: { step: { title: "Step", states: [{ name: "open", phase: "open" as const }] } } };
+const open = () => { const d = new DatabaseSync(":memory:"); return { d, px: new Praxis(d as unknown as Db) }; };
+const held = (d: DatabaseSync) => JSON.stringify(["px_events", "px_notes", "px_writes", "px_values"].map((t) => d.prepare(`SELECT * FROM ${t}`).all()));
+function noted() {
+  const a = open(), s = a.px.makeSpace({ title: "Life", form: FORM, reach: "home" }), i = a.px.make(s, "step", { title: "a" });
+  return { a, s, i, said: a.px.note(i, "a secret", { at: "2026-11-01T00:00:00Z" }), kept: a.px.note(i, "plain") };
+}
+it("takes a note back: its words are nowhere, and stay nowhere when it is folded again", () => {
+  const { a, i, said } = noted();
+  a.px.removeNote(said);
+  a.px.removeNote(said);
+  expect(a.px.notes(i).map((n) => n.text)).toEqual(["plain"]);
+  expect(held(a.d)).not.toContain("a secret");
+  a.px.rebuild();
+  expect(a.px.notes(i).map((n) => n.text)).toEqual(["plain"]);
+  expect(() => a.px.removeNote(i)).toThrow(/no note/);
+});
+it("takes it back on every replica, whichever way round its events come", () => {
+  const { a, i, said } = noted(), before = a.px.missing({});
+  a.px.removeNote(said);
+  const after = a.px.missing({}), taking = after.filter((e) => !before.some((x) => x.id === e.id));
+  expect(taking.length).toBe(1);
+  for (const order of [[before, taking], [taking, before], [after], [after, before]]) {
+    const b = open();
+    for (const events of order) b.px.receive(events);
+    expect(b.px.notes(i).map((n) => n.text)).toEqual(["plain"]);
+    expect(held(b.d)).not.toContain("a secret");
+    b.px.rebuild();
+    expect(held(b.d)).not.toContain("a secret");
+  }
+});
+it("is not taken back from another space", () => {
+  const { a, said } = noted(), b = noted();
+  a.px.removeNote(said);
+  const [taking] = a.px.missing({}).slice(-1);
+  const other = b.a.px.makeSpace({ title: "Other", form: FORM, reach: "home" });
+  expect(b.a.px.receive([{ ...taking, space: other, item: b.said }]).applied).toBe(1);
+  expect(b.a.px.notes(b.i).map((n) => n.text)).toEqual(["a secret", "plain"]);
+});
