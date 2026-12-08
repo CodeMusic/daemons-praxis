@@ -147,7 +147,10 @@ export class Praxis {
     const was = Number(noted ?? 1);    // a database from before the format was noted was opened by a format 1 build
     const moved = was !== FORMAT && !!this.one("SELECT 1 FROM px_events WHERE v > ? LIMIT 1", Math.min(was, FORMAT));
     if (noted !== String(FORMAT)) this.run("INSERT OR REPLACE INTO px_meta (key, value) VALUES ('format', ?)", String(FORMAT));
+    db.exec("PRAGMA secure_delete = ON");                   // E-11: what is taken back is not left in the file
     if (before || moved || homeless || undated) this.rebuild();
+    // E-11: notes taken back while a build before v0.7.0 kept this database
+    this.transaction(() => { for (const r of this.all("SELECT DISTINCT n.id FROM px_notes n JOIN px_events x ON x.item = n.id AND x.op = 'set' AND x.field = 'removed' WHERE n.text != ''")) this.unsay(r.id); });
   }
 
   // ---- the database --------------------------------------------------------------------------------------------------
@@ -204,7 +207,7 @@ export class Praxis {
         this.first("px_made", ["item", "space", "kind", "event", "actor", "hlc"], [e.item, e.space, v.kind, e.id, e.actor, e.hlc]);
         for (const [f, x] of Object.entries(v)) if (f !== "kind") this.write(e, f, x);
         break;
-      case "set": this.write(e, e.field!, e.value); break;
+      case "set": this.write(e, e.field!, e.value); if (e.field === "removed") this.unsay(e.item); break;
       case "move": this.write(e, "parent", v.parent); this.write(e, "position", v.position); break;
       case "state": this.write(e, "state", e.value); break;
       case "archive": this.write(e, "archived", e.value); break;
@@ -213,7 +216,7 @@ export class Praxis {
         return;
       case "unlink": this.first("px_unlinks", ["link", "event", "actor", "hlc"], [v.link, e.id, e.actor, e.hlc]); return;
       case "note": this.first("px_notes", ["id", "space", "item", "text", "actor", "hlc", "at"],
-        [e.id, e.space, e.item, v.text, e.actor, e.hlc, typeof v.at === "string" ? v.at : null]); return;
+        [e.id, e.space, e.item, v.text, e.actor, e.hlc, typeof v.at === "string" ? v.at : null]); this.unsay(e.id); return;
       case "effort":
         this.first("px_efforts", ["id", "space", "item", "seconds", "note", "actor", "hlc"],
           [e.id, e.space, e.item, v.seconds, str(v.note), e.actor, e.hlc]);
@@ -237,6 +240,22 @@ export class Praxis {
         return;
     }
     this.project(e.item);
+  }
+
+  /** E-11: a note taken back loses its words here, in the tables and in the log itself, whichever of the two came first.
+   *  Only a taking back in the note's own space counts, so nobody given one space can empty another's notes. */
+  private unsay(note: string) {
+    const n = this.one("SELECT space, item, at FROM px_notes n WHERE id = ? AND text != '' AND EXISTS (SELECT 1 FROM px_events x WHERE x.item = n.id " +
+      "AND x.op = 'set' AND x.field = 'removed' AND x.value = 'true' AND x.space = n.space AND x.v <= ?)", note, FORMAT);
+    if (!n) return;
+    const value = n.at === null ? { text: "" } : { text: "", at: n.at };
+    this.run("UPDATE px_notes SET text = '' WHERE id = ?", note);
+    this.run("UPDATE px_events SET value = ? WHERE id = ? AND op = 'note'", JSON.stringify(value), note);
+    for (const p of this.all("SELECT id, change FROM px_proposals WHERE item = ? AND space = ?", n.item, n.space)) if (derivedId("accepted", p.id) === note) {   // one proposed, then accepted
+      const change = JSON.stringify({ ...JSON.parse(p.change), value });
+      this.run("UPDATE px_proposals SET change = ? WHERE id = ?", change, p.id);
+      this.run("UPDATE px_events SET value = ? WHERE id = ?", change, p.id);
+    }
   }
 
   /** a row keyed by its first column, where the earliest event to name that key is the one kept */
@@ -511,7 +530,7 @@ export class Praxis {
   }
 
   notes(item: string): Note[] {
-    return this.all("SELECT * FROM px_notes WHERE item = ? ORDER BY hlc, id", item)
+    return this.all("SELECT * FROM px_notes WHERE item = ? AND text != '' ORDER BY hlc, id", item)
       .map((r) => ({ id: r.id, text: r.text, actor: r.actor, hlc: r.hlc, at: r.at ?? null }));
   }
 
@@ -783,6 +802,16 @@ export class Praxis {
     if (!text.trim()) throw new Error("a note needs words");
     if (o.at !== undefined && !AT.test(o.at)) throw new Error("a note's at is a time, 2026-11-22T04:10:00Z");
     return this.transaction(() => this.emit(this.must(item).space, item, "note", undefined, o.at === undefined ? { text } : { text, at: o.at }, o.actor).id);
+  }
+
+  /** E-11: a note taken back, for good: no replica that learns of it keeps its words, not even in its log. (The log is
+   *  otherwise never changed. A build before v0.7.0 goes on showing the note; a backup made before still holds it.) */
+  removeNote(note: string, o: By = {}) {
+    this.transaction(() => {
+      const n = this.one("SELECT space, text FROM px_notes WHERE id = ?", note);
+      if (!n) throw new Error(`no note ${note}`);
+      if (n.text !== "") this.emit(n.space, note, "set", "removed", true, o.actor);
+    });
   }
 
   /** EFFORT: time given to an item */
