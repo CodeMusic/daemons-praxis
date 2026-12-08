@@ -1,7 +1,7 @@
 // v0.3.0: a note may say when it was written; a database from before that gains the column and is folded again.
 import { DatabaseSync } from "node:sqlite";
 import { it, expect } from "vitest";
-import { Praxis, type Db } from "../src/index.js";
+import { derivedId, Praxis, type Db } from "../src/index.js";
 it("adds the at column to a database from before it, and folds again", () => {
   const d = new DatabaseSync(":memory:");
   const form = { name: "T", version: 1, kinds: { step: { title: "Step", states: [{ name: "open", phase: "open" as const }] } } };
@@ -89,4 +89,28 @@ it("is taken back whatever forged event came first", () => {
   b.px.receive([{ ...taking, id: taking.id.replace(/.$/, (c) => (c === "0" ? "1" : "0")), value: false }]);
   b.px.receive([taking]);
   expect(b.px.notes(i).map((n) => n.text)).toEqual(["plain"]);
+});
+it("is not taken back, words and log, by a note another space forged in its place", () => {
+  const { a, s, i } = noted(), p = a.px.propose(i, { op: "note", value: { text: "proposed secret" } });
+  const before = a.px.missing({}), b = open();
+  a.px.accept(p);
+  b.px.receive(before);
+  const other = b.px.makeSpace({ title: "Other", form: FORM, reach: "home" }), [made] = b.px.missing({}).filter((e) => e.space === other);
+  const id = derivedId("accepted", p), fresh = () => b.px.missing({}).length.toString(16).padStart(2, "0");
+  b.px.receive([{ ...made, id, item: i, op: "note", value: { text: "mine" } }]);
+  b.px.receive([{ ...made, id: made.id.replace(/..$/, fresh()), item: id, op: "set", field: "removed", value: true, hlc: made.hlc.replace(/:.....:/, ":0000z:") }]);
+  b.px.receive(a.px.missing({}));
+  expect(JSON.stringify(b.d.prepare("SELECT * FROM px_events WHERE space = ?").all(s))).toContain("proposed secret");
+  expect(JSON.stringify(b.d.prepare("SELECT * FROM px_proposals").all())).toContain("proposed secret");
+});
+it("finishes emptying, if it was cut short", () => {
+  const { a, i, said } = noted();
+  a.px.removeNote(said);
+  a.d.prepare("UPDATE px_notes SET text = 'a secret' WHERE id = ?").run(said);
+  a.d.prepare("UPDATE px_events SET value = ? WHERE id = ?").run(JSON.stringify({ text: "a secret" }), said);
+  a.d.exec("CREATE TRIGGER cut BEFORE UPDATE ON px_events BEGIN SELECT RAISE(FAIL, 'cut short'); END");
+  expect(() => new Praxis(a.d as unknown as Db)).toThrow(/cut short/);
+  a.d.exec("DROP TRIGGER cut");
+  expect(new Praxis(a.d as unknown as Db).notes(i).map((n) => n.text)).toEqual(["plain"]);
+  expect(held(a.d)).not.toContain("a secret");
 });
