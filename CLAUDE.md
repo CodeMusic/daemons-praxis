@@ -10,5 +10,6 @@ companion's `docs/PROJECTS.md` (section 4 is this repository, section 5 its sync
   (C-431: every other event stays in the oldest format that reads it), and test it in `test/format.test.ts`.
 - **Test with Node 22.13 or later**: `npm test` and `npm run typecheck`, both clean before a commit.
 - **Release by tag** (`vX.Y.Z` on `main`, pushed); each app moves its pin itself, in its own repository.
-- Tickets are the companion's `C-` ids, held in Redmine; commit messages and code comments cite them.
+- Tickets are the companion's `C-` ids, held in PRAXIS itself (Redmine is a read-only archive since 2026-12-16); commit
+  messages and code comments cite them.
 - This repository is **public**: nothing personal goes in it. DAEMONS is said **DAY-mons**.
