@@ -17,7 +17,7 @@
 
 import type { Db, Statement } from "./db.js";
 import { AT, checkChange, checkEnvelope, checkEvent, FORMAT, formatFor, formatOf, isLong, NAME, PROPOSABLE, type Op, type PxEvent } from "./events.js";
-import { checkForm, checkValue, CORE, LINK_TYPES, PREFIX, SHORT, type Form, type Phase } from "./form.js";
+import { checkForm, checkValue, CORE, LINK_TYPES, PREFIX, SHORT, SPACE_LINKS, type Form, type Phase } from "./form.js";
 import { Clock, hlcIso, parseHlc } from "./hlc.js";
 import { cryptoRandom, derivedId, HASH, uuidv7, type Random } from "./ids.js";
 import { between } from "./position.js";
@@ -511,11 +511,18 @@ export class Praxis {
       .map((r) => ({ text: JSON.parse(r.value).text, hlc: r.hlc, event: r.event, actor: r.actor }));
   }
 
-  /** the links from an item that stand (every one, or of one type) */
+  /** the links from an item or a space that stand (every one, or of one type) */
   links(item: string, type?: string): Link[] {
     return this.all("SELECT * FROM px_links l WHERE item = ? AND NOT EXISTS (SELECT 1 FROM px_unlinks u WHERE u.link = l.id) " +
       "ORDER BY hlc, id", item).filter((r) => type === undefined || r.type === type)
       .map((r) => ({ id: r.id, item: r.item, type: r.type, to: r.target, actor: r.actor, hlc: r.hlc }));
+  }
+
+  /** E-33: every link between spaces of one type, oldest first, those taken away too (`gone`), each with its fields */
+  spaceLinks(type: typeof SPACE_LINKS[number]): (Link & { gone: boolean; fields: Record<string, unknown> })[] {
+    return this.all("SELECT l.*, EXISTS (SELECT 1 FROM px_unlinks u WHERE u.link = l.id) AS gone FROM px_links l " +
+      "JOIN px_spaces s ON s.id = l.item WHERE l.type = ? ORDER BY l.hlc, l.id", type)
+      .map((r) => ({ id: r.id, item: r.item, type: r.type, to: r.target, actor: r.actor, hlc: r.hlc, gone: !!r.gone, fields: this.values(r.id) }));
   }
 
   /** the links to an item that stand */
@@ -772,6 +779,23 @@ export class Praxis {
       if (type !== "tag" && type !== "check") this.must(to);
       else if (!to.trim()) throw new Error(`a ${type} needs words`);
       return this.emit(it.space, item, "link", undefined, { type, to }, o.actor).id;
+    });
+  }
+
+  /** E-33: a link from a space, to another space or (a meeting) to a PARALLAX link; its id. Its events are the first
+   *  space's. tenancy.ts and parallax.ts hold the rules of each. */
+  linkSpace(space: string, type: typeof SPACE_LINKS[number], to: string, o: By = {}): string {
+    if (!SPACE_LINKS.includes(type)) throw new Error(`a space's link is one of ${SPACE_LINKS.join(", ")}`);
+    this.mustSpace(space);
+    return this.transaction(() => this.emit(space, space, "link", undefined, { type, to }, o.actor).id);
+  }
+
+  /** E-33: a field of a space's link -- the latest write stands, as an item's does */
+  setLink(link: string, field: string, value: unknown, o: By = {}) {
+    this.transaction(() => {
+      const l = this.one("SELECT space, item, type FROM px_links WHERE id = ?", link);
+      if (!l || !(SPACE_LINKS as readonly string[]).includes(l.type)) throw new Error(`no space's link ${link}`);
+      this.emit(l.space, link, "set", field, value, o.actor);
     });
   }
 
