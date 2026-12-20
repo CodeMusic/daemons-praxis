@@ -154,18 +154,19 @@ and "kind" itself. SOFTWARE TICKETS starts with Challenge, Waystep, Step, Cycle 
 
 **A space in two trees** (`src/tenancy.ts`, E-33, v0.8.0). `place(space, under, { words })` puts a space under one of
 another tree as well: a person in a company, and at the top of their own life. It stays one space, with its items,
-numbers and own tree. `readIn(space, under)` is its form, or that of a space below it, in the other tree's words; through a
-placing under a space that is itself placed, each placing's words are laid in turn, the furthest up last.
+numbers and own tree. `readIn(space, under)` is its form, or that of a space below it, in the other tree's words;
+through a placing under a space that is itself placed, each placing's words are laid in turn, the furthest up last.
 `placed()` lists what is placed under a space, `treesOf()` the trees one sits in, `above()` everything it reports to in
-any of them, and `takeOut()` undoes a placing. A space is never placed again in the tree it was made in. The space it is placed under keeps the placing. A replica without the
-placed space leaves it out: placing shares nothing by itself.
+any of them, and `takeOut()` undoes a placing. A space is never placed again in the tree it was made in. The space it is
+placed under keeps the placing. A replica without the placed space leaves it out: placing shares nothing by itself.
 
 **PARALLAX** (`src/parallax.ts`, E-33, v0.8.0) is a link across the tree, between two spaces where neither reports to
 the other. `pair()` makes the relation, the same from either side. `meet()` records a meeting held on it, `carryHome()`
 what one side took back from it, and `meetings()` reads them all. `release()` ends the relation and keeps its meetings,
-which are there again if the two are paired again. A pair does not stand while one side reports to the other, as when
-it is placed there later; its meetings stay readable. It is kept in whichever of the two spaces reaches fewer when they are
-paired, so what was said goes no further than either did then; widening that space's reach later widens its meetings' too.
+which are there again if the two are paired again. A pair does not stand while one side reports to the other, as when it
+is placed there later; its meetings stay readable. It is kept in whichever of the two spaces reaches fewer when they are
+paired, so what was said goes no further than either did then; widening that space's reach later widens its meetings'
+too.
 
 Both are links from a space (`linkSpace()`), in event format 1: an older build keeps, folds and passes them on.
 
