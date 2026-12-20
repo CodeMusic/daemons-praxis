@@ -6,6 +6,8 @@
 //   a meeting      a "meeting" link to it, with when it was held and what each side carried home, each a field of its own,
 //                  so two sides writing at once both stand
 //   released       the relation stops standing; its meetings stay, and are there again if the two are paired again
+//   across         a pair one of whose sides has come to report to the other (placed there since, or on another replica at
+//                  the same time) does not stand while that is so. Its meetings stay
 //   where          kept in whichever of the two spaces reaches fewer (Reach) as it is made, so what was said goes no
 //                  further than either
 
@@ -29,6 +31,16 @@ export interface Meeting {
 const sides = (l: { item: string; to: string }) => [l.item, l.to].sort() as [string, string];
 const same = (a: { item: string; to: string }, b: { item: string; to: string }) => sides(a).join() === sides(b).join();
 
+/** neither of two spaces reports to the other, in any tree */
+const across = (px: Praxis, a: string, b: string) => !above(px, a).has(b) && !above(px, b).has(a);
+
+/** a day there is (Date.parse takes 30 February for 2 March), or a time on one */
+function isWhen(at: string): boolean {
+  const day = at.slice(0, 10), ms = Date.parse(day);
+  return (AT.test(at) || at === day) && /^\d{4}-\d{2}-\d{2}$/.test(day) && !Number.isNaN(ms) && !Number.isNaN(Date.parse(at)) &&
+    new Date(ms).toISOString().startsWith(day);
+}
+
 function relation(px: Praxis, id: string) {
   const all = px.spaceLinks("parallax"), l = all.find((x) => x.id === id);
   if (!l) throw new Error(`no PARALLAX ${id}`);
@@ -40,7 +52,7 @@ export function pairs(px: Praxis, space?: string): Pair[] {
   const out = new Map<string, Pair>();
   for (const l of px.spaceLinks("parallax")) {
     const between = sides(l), key = between.join();
-    if (l.gone || out.has(key) || (space !== undefined && !between.includes(space))) continue;
+    if (l.gone || out.has(key) || (space !== undefined && !between.includes(space)) || !across(px, ...between)) continue;
     out.set(key, { id: l.id, between, met: meetings(px, l.id).at(-1)?.at ?? null });
   }
   return [...out.values()];
@@ -51,7 +63,7 @@ export function pair(px: Praxis, a: string, b: string, o: By = {}): string {
   const x = px.space(a), y = px.space(b);
   if (!x || !y) throw new Error(`no space ${x ? b : a}`);
   if (a === b) throw new Error("a space has no PARALLAX with itself");
-  if (above(px, a).has(b) || above(px, b).has(a)) throw new Error(`one of ${x.title} and ${y.title} reports to the other: PARALLAX is across the tree`);
+  if (!across(px, a, b)) throw new Error(`one of ${x.title} and ${y.title} reports to the other: PARALLAX is across the tree`);
   const had = pairs(px, a).find((p) => p.between.includes(b));
   if (had) return had.id;
   const [from, to] = REACHES.indexOf(x.reach) <= REACHES.indexOf(y.reach) ? [a, b] : [b, a];
@@ -68,7 +80,8 @@ export function release(px: Praxis, id: string, o: By = {}) {
 export function meet(px: Praxis, id: string, o: { at?: string; home?: Record<string, string> } & By = {}): string {
   const { link, alike } = relation(px, id);
   if (alike.every((l) => l.gone)) throw new Error("the pair was released: pair them again first");
-  if (o.at !== undefined && !AT.test(o.at) && !/^\d{4}-\d{2}-\d{2}$/.test(o.at)) throw new Error("a meeting's at is a day or a time, 2026-12-18T15:00:00Z");
+  if (!across(px, ...sides(link))) throw new Error("one side reports to the other now: PARALLAX is across the tree");
+  if (o.at !== undefined && !isWhen(o.at)) throw new Error("a meeting's at is a day or a time, 2026-12-18T15:00:00Z");
   return px.transaction(() => {
     const m = px.linkSpace(link.item, "meeting", id, o);
     if (o.at !== undefined) px.setLink(m, "at", o.at, o);

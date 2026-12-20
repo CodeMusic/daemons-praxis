@@ -174,15 +174,25 @@ function placings(px: Praxis): Placed[] {
 /** the spaces placed under a space from other trees */
 export function placed(px: Praxis, under: string): Placed[] { return placings(px).filter((p) => p.under === under); }
 
+/** the spaces straight above one: where it was made, then each it is placed under, with that placing */
+function ups(px: Praxis, all: Placed[], id: string): { to: string; by: Placed | null }[] {
+  const parent = px.space(id)?.parent;
+  return [...(parent ? [{ to: parent, by: null }] : []), ...all.filter((p) => p.space === id).map((p) => ({ to: p.under, by: p }))];
+}
+
 /** every space above one, in its own tree and any it is placed in: what it reports to */
 export function above(px: Praxis, space: string): Set<string> {
   const all = placings(px), out = new Set<string>();
-  for (const at = [space]; at.length;) {
-    const id = at.pop()!, parent = px.space(id)?.parent;
-    for (const up of [...(parent ? [parent] : []), ...all.filter((p) => p.space === id).map((p) => p.under)])
-      if (!out.has(up)) { out.add(up); at.push(up); }
-  }
+  for (const at = [space]; at.length;)
+    for (const { to } of ups(px, all, at.pop()!)) if (!out.has(to)) { out.add(to); at.push(to); }
   return out;
+}
+
+/** the top of the tree a space was made in */
+function topOf(px: Praxis, id: string): string {
+  const seen = new Set([id]);
+  for (let up = px.space(id)?.parent; up && px.space(up) && !seen.has(up); up = px.space(up)!.parent) { id = up; seen.add(up); }
+  return id;
 }
 
 /** a space PLACED under a space of another tree too, read there in that tree's words (`words`; none given keeps what it
@@ -193,6 +203,7 @@ export function place(px: Praxis, space: string, under: string, o: { words?: Pla
   if (!px.space(under)) throw new Error(`no space ${under}`);
   if (space === under || above(px, under).has(space)) throw new Error(`${s.title} cannot be placed under itself`);
   if (s.parent === under) throw new Error(`${s.title} is there already: it was made there`);
+  if (topOf(px, space) === topOf(px, under)) throw new Error(`${s.title} is in that tree already: a placing is in another`);
   if (o.words) {
     const problems = checkWords(s.form, o.words);
     if ("levels" in o.words) problems.push("a placing renames no levels");
@@ -213,29 +224,43 @@ export function takeOut(px: Praxis, space: string, under: string, o: By = {}) {
   px.transaction(() => { for (const l of had) px.unlink(l.id, o); });
 }
 
-/** the trees a space sits in, its own first: the space it is under there (null at the top), and that tree's root */
+/** the trees a space sits in, its own first: the space it is under there (null at the top), that tree's root, and the
+ *  link when it is placed there itself. A placing under a space that is placed in turn is in that tree as well. */
 export function treesOf(px: Praxis, space: string): { parent: string | null; root: string; link: string | null }[] {
   const s = px.space(space);
   if (!s) throw new Error(`no space ${space}`);
-  const top = (id: string) => {
-    const seen = new Set([id]);
-    for (let up = px.space(id)?.parent; up && px.space(up) && !seen.has(up); up = px.space(up)!.parent) { id = up; seen.add(up); }
-    return id;
+  const all = placings(px);
+  const roots = (from: string) => {
+    const out: string[] = [], seen = new Set([space]);
+    const walk = (id: string) => {
+      if (seen.has(id) || !px.space(id)) return;
+      seen.add(id);
+      const parent = px.space(id)!.parent;
+      if (!parent || !px.space(parent)) out.push(id);
+      for (const { to } of ups(px, all, id)) walk(to);
+    };
+    walk(from);
+    return out;
   };
-  return [{ parent: s.parent, root: top(space), link: null },
-    ...placings(px).filter((p) => p.space === space).map((p) => ({ parent: p.under, root: top(p.under), link: p.link }))];
+  const own = s.parent ? roots(s.parent) : [];
+  return [...(own.length ? own : [topOf(px, space)]).map((root) => ({ parent: s.parent, root, link: null })),
+    ...all.filter((p) => p.space === space).flatMap((p) => roots(p.under).map((root) => ({ parent: p.under, root, link: p.link })))];
 }
 
-/** a space's form as it is read under another: in the words of the placing that brought it, or a space above it, there */
+/** a space's form as it is read under one above it: in the words of each placing on the shortest way up, the furthest
+ *  up having the last word */
 export function readIn(px: Praxis, space: string, under: string): Form {
-  const here = new Map(placed(px, under).map((p) => [p.space, p]));
-  const seen = new Set<string>();
-  for (let at: string | null = space; at && !seen.has(at); at = px.space(at)?.parent ?? null) {
-    seen.add(at);
-    const p = here.get(at), form = px.space(space)?.form;
-    if (p && form) return lay(structuredClone(form), p.words ?? {});
+  const all = placings(px), from = new Map<string, { below: string; by: Placed | null }>();
+  for (const at = [space]; at.length && !from.has(under);) {
+    const below = at.shift()!;
+    for (const { to, by } of ups(px, all, below)) if (to !== space && !from.has(to)) { from.set(to, { below, by }); at.push(to); }
   }
-  throw new Error(`${px.space(space)?.title ?? space} is not in the tree placed under ${px.space(under)?.title ?? under}`);
+  const form = px.space(space)?.form;
+  if (!form || !from.has(under))
+    throw new Error(`${px.space(space)?.title ?? space} is not in the tree under ${px.space(under)?.title ?? under}`);
+  const words: PlaceWords[] = [];
+  for (let at = under; at !== space; at = from.get(at)!.below) words.unshift(from.get(at)!.by?.words ?? {});
+  return words.reduce(lay, structuredClone(form));
 }
 
 // ---- the types kept, each an item, so a type has its history and syncs like anything else

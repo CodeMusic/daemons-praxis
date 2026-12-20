@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  carryHome, checkForm, hold, makeLevel, makeTenancy, meet, meetings, pair, pairs, place, placed, readIn, release, resolve, reword,
+  above, carryHome, checkForm, hold, makeLevel, makeTenancy, meet, meetings, pair, pairs, place, placed, readIn, release, resolve, reword,
   STARTER_TYPES, takeOut, treesOf, WORKING_MEMORY, type Form, type Praxis,
 } from "../src/index.js";
 import { ENGINES, LIFE, replica, Wall } from "./helpers.js";
@@ -63,6 +63,30 @@ describe.each(ENGINES)("a space in two trees on %s", (_, make) => {
     expect(() => place(px, health, life)).toThrow(/there already/);
     expect(() => place(px, life, company, { words: { kinds: { soup: "Soup" } } })).toThrow(/no kind soup/);
     expect(() => place(px, life, company, { words: { levels: ["One"] } as never })).toThrow(/levels/);
+  });
+
+  it("is never placed again in the tree it was made in", () => {
+    const { px, company, people, life } = fresh();
+    const ops = makeLevel(px, company, { title: "Ops", prefix: "OPS" }), team = makeLevel(px, people, { title: "Team", prefix: "TEA" });
+    expect(() => place(px, team, company)).toThrow(/in that tree already/);
+    expect(() => place(px, team, ops)).toThrow(/in that tree already/);
+    expect(() => place(px, life, team)).not.toThrow();
+  });
+
+  it("is in every tree a placing leads to, and read there in each placing's words", () => {
+    const { px, company, people, life, health } = fresh();
+    const guest = px.makeSpace({ title: "Guest", prefix: "GST", form: LIFE, reach: "home" });
+    place(px, life, guest, { words: { kinds: { goal: "Aim", step: "Move" } } });
+    const link = place(px, guest, people, { words: { kinds: { goal: "Objective" } } });
+    expect(treesOf(px, life).map((t) => [t.parent, t.root])).toEqual([[null, life], [guest, guest], [guest, company]]);
+    expect(treesOf(px, health).map((t) => [t.parent, t.root])).toEqual([[life, life], [life, guest], [life, company]]);
+    expect(treesOf(px, guest).at(-1)).toEqual({ parent: people, root: company, link });
+    for (const s of [life, health]) {
+      expect(readIn(px, s, guest).kinds.goal.title).toBe("Aim");
+      expect(readIn(px, s, people).kinds.goal.title).toBe("Objective");    // the furthest up has the last word
+      expect(readIn(px, s, people).kinds.step.title).toBe("Move");
+      for (const up of above(px, s)) expect(() => readIn(px, s, up)).not.toThrow();
+    }
   });
 
   it("is taken out again, left where it was", () => {
@@ -136,6 +160,40 @@ describe.each(ENGINES)("PARALLAX on %s", (_, make) => {
     const guest = px.makeSpace({ title: "Guest", prefix: "GST", form: LIFE, reach: "home" });
     place(px, guest, ops);
     expect(() => pair(px, guest, ops)).toThrow(/reports/);                  // a placing is a reporting line too
+  });
+
+  it("does not stand while one side reports to the other, its meetings kept", () => {
+    const { px, art, ops } = fresh();
+    const guest = px.makeSpace({ title: "Guest", prefix: "GST", form: LIFE, reach: "home" });
+    const p = pair(px, guest, art), m = meet(px, p, { at: "2026-12-01" });
+    pair(px, guest, ops);
+    place(px, guest, art);
+    expect(pairs(px, art)).toEqual([]);
+    expect(pairs(px, guest)).toHaveLength(1);                              // the pair with ops stands
+    expect(() => meet(px, p)).toThrow(/reports to the other/);
+    expect(meetings(px, p).map((x) => x.id)).toEqual([m]);
+    takeOut(px, guest, art);
+    expect(pairs(px, art).map((x) => x.id)).toEqual([p]);
+  });
+
+  it("paired on one replica and placed on another at once, does not stand on either", () => {
+    const wall = new Wall();
+    const a = replica(make, "a", wall), b = replica(make, "b", wall);
+    const x = a.makeSpace({ title: "X", form: LIFE, reach: "home" }), y = a.makeSpace({ title: "Y", form: LIFE, reach: "home" });
+    swap(a, b);
+    const p = pair(a, x, y); wall.tick(); place(b, x, y);
+    swap(a, b);
+    for (const px of [a, b]) { expect(pairs(px)).toEqual([]); expect(() => meet(px, p)).toThrow(/reports to the other/); }
+  });
+
+  it("takes only a day there is", () => {
+    const { px, art, ops } = fresh();
+    const p = pair(px, art, ops);
+    for (const at of ["2026-13-45", "2026-02-30", "2026-02-30T10:00:00Z", "2026-12-18T25:00:00Z", "2026-12-18T10:00"])
+      expect(() => meet(px, p, { at }), at).toThrow(/a day or a time/);
+    expect(meetings(px, p)).toEqual([]);
+    meet(px, p, { at: "2028-02-29" }); meet(px, p, { at: "2026-12-18T23:30:00-05:00" });
+    expect(pairs(px, art)[0].met).toBe("2028-02-29");
   });
 
   it("keeps every meeting held on it, and what each side carried home", () => {
