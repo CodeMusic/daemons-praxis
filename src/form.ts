@@ -41,8 +41,12 @@ export type RunMode = typeof RUN_MODES[number];
 /** the parts a type switches on */
 export const COMPONENTS = ["board", "calendar", "points", "breath", "parallax", "reviews"] as const;
 export type Component = typeof COMPONENTS[number];
-/** words a level calls things by: a kind's title, a state's title, the levels' names below it */
-export interface Words { kinds?: Record<string, string>; states?: Record<string, Record<string, string>>; levels?: string[] }
+/** E-33: the things every type has a word for, beside its kinds, states and levels: an item of any kind, an item inside an
+ *  item, a line of its checklist, a cycle of work, and what "kind" itself is called */
+export const TERMS = ["item", "part", "line", "cycle", "kind"] as const;
+export type Terms = Partial<Record<typeof TERMS[number], string>>;
+/** words a level calls things by: a kind's title, a state's title, the levels' names below it, and its TERMS */
+export interface Words { kinds?: Record<string, string>; states?: Record<string, Record<string, string>>; levels?: string[]; terms?: Terms }
 /** what one space of a tenancy changed for itself and every space under it */
 export interface Own { words?: Words; mode?: RunMode }
 export interface TenancyDef {
@@ -50,6 +54,7 @@ export interface TenancyDef {
   levels: string[];                   // what each depth of space is called, the root first: Kitchen, Collection, Month
   mode: RunMode;
   components: string[];
+  terms?: Terms;                      // E-33: its words for TERMS; one it does not name is the app's to call
   own?: Own;                          // this space's own words and mode, kept so a change above can be carried down again
 }
 /** the most levels a type may have */
@@ -59,6 +64,9 @@ export const LEVELS_MOST = 6;
 export const CORE = ["title", "short", "state", "parent", "position", "points", "virtue", "due", "archived", "handle"] as const;
 /** the most a device shows of a title */
 export const SHORT = 40;
+/** E-33: the ways one SPACE names another: the spaces placed under it from other trees (tenancy.ts), its PARALLAX relations,
+ *  and the meetings held on one, each a link to the relation's own link (parallax.ts) */
+export const SPACE_LINKS = ["holds", "parallax", "meeting"] as const;
 /** the ways one item names another (a parent is not one: it is a field, so an item has one) */
 export const LINK_TYPES = ["blocks", "follows", "relates", "made-from", "tag", "check"] as const;
 
@@ -107,23 +115,38 @@ function checkTenancy(form: Form): string[] {
   if (!RUN_MODES.includes(t.mode)) out.push(`a run mode is one of ${RUN_MODES.join(", ")}`);
   if (!Array.isArray(t.components) || t.components.some((c) => !(COMPONENTS as readonly string[]).includes(c)))
     out.push(`a component is one of ${COMPONENTS.join(", ")}`);
+  out.push(...checkTerms(t.terms));
   const own = t.own;
   if (own !== undefined) {
     if (own.mode !== undefined && !RUN_MODES.includes(own.mode)) out.push(`a run mode is one of ${RUN_MODES.join(", ")}`);
     const w = own.words ?? {};
-    for (const [k, title] of Object.entries(w.kinds ?? {})) {
-      if (!form.kinds?.[k]) out.push(`the words name no kind ${k}`);
-      if (typeof title !== "string" || !title.trim()) out.push(`kind ${k}'s word is a name`);
-    }
-    for (const [k, states] of Object.entries(w.states ?? {})) {
-      const kind = form.kinds?.[k];
-      if (!kind) { out.push(`the words name no kind ${k}`); continue; }
-      for (const [st, title] of Object.entries(states ?? {})) {
-        if (!kind.states?.some((x) => x.name === st)) out.push(`kind ${k} has no state ${st}`);
-        if (typeof title !== "string" || !title.trim()) out.push(`state ${st}'s word is a name`);
-      }
-    }
+    out.push(...checkWords(form, w));
     if (w.levels !== undefined && !levelsOk(w.levels)) out.push(`a type's levels are 1 to ${LEVELS_MOST} names`);
+  }
+  return out;
+}
+
+function checkTerms(terms: unknown): string[] {
+  if (terms === undefined) return [];
+  if (typeof terms !== "object" || terms === null) return ["the terms are an object"];
+  return Object.entries(terms).filter(([t, word]) => !(TERMS as readonly string[]).includes(t) || typeof word !== "string" || !word.trim())
+    .map(([t]) => `term ${t} is a name for one of ${TERMS.join(", ")}`);
+}
+
+/** what is wrong with words for a form's kinds and states, and its terms, or [] when nothing is */
+export function checkWords(form: Form, w: Words): string[] {
+  const out = checkTerms(w.terms);
+  for (const [k, title] of Object.entries(w.kinds ?? {})) {
+    if (!form.kinds?.[k]) out.push(`the words name no kind ${k}`);
+    if (typeof title !== "string" || !title.trim()) out.push(`kind ${k}'s word is a name`);
+  }
+  for (const [k, states] of Object.entries(w.states ?? {})) {
+    const kind = form.kinds?.[k];
+    if (!kind) { out.push(`the words name no kind ${k}`); continue; }
+    for (const [st, title] of Object.entries(states ?? {})) {
+      if (!kind.states?.some((x) => x.name === st)) out.push(`kind ${k} has no state ${st}`);
+      if (typeof title !== "string" || !title.trim()) out.push(`state ${st}'s word is a name`);
+    }
   }
   return out;
 }

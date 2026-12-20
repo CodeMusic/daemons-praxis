@@ -10,12 +10,15 @@
 //                without losing them
 //   structure    kinds, states and fields change only at the root (retype), and never drop one an item still uses
 //
+//   two trees    E-33: a space may also be PLACED under a space of another tree (a person in a company, and at the top of
+//                their own life), each tree reading it in its own words. It stays one space, in the tree it was made in
+//
 // Each space holds its form RESOLVED (the engine checks items against the whole form), so the phone, the hub and the
 // site read a space alike. Nothing here changes the event format: a form is a value, and a build that does not know the
 // tenancy block keeps and folds it as it is.
 
 import type { By, Praxis, Reach, Space } from "./engine.js";
-import { checkForm, PHASES, type Form, type Own, type Phase } from "./form.js";
+import { checkForm, checkWords, PHASES, type Form, type Own, type Phase, type Words } from "./form.js";
 
 /** what is wrong with a form as a TYPE, or [] when nothing is */
 export function checkType(f: Form): string[] {
@@ -37,11 +40,16 @@ export function resolve(base: Form, own?: Own): Form {
   if (!own || (own.mode === undefined && own.words === undefined)) return f;
   f.tenancy.own = structuredClone(own);
   if (own.mode !== undefined) f.tenancy.mode = own.mode;
-  const w = own.words ?? {};
+  if (own.words?.levels !== undefined) f.tenancy.levels = [...own.words.levels];
+  return lay(f, own.words ?? {});
+}
+
+/** words laid over a form (changed in place) for the kinds, states and terms it has */
+function lay(f: Form, w: Words): Form {
   for (const [k, title] of Object.entries(w.kinds ?? {})) if (f.kinds[k]) f.kinds[k].title = title;
   for (const [k, states] of Object.entries(w.states ?? {}))
     for (const s of f.kinds[k]?.states ?? []) if (states[s.name] !== undefined) s.title = states[s.name];
-  if (w.levels !== undefined) f.tenancy.levels = [...w.levels];
+  if (w.terms !== undefined && f.tenancy) f.tenancy.terms = { ...f.tenancy.terms, ...w.terms };
   return f;
 }
 
@@ -145,6 +153,91 @@ function carry(px: Praxis, from: string, o: By) {
   }
 }
 
+// ---- E-33: a space in two trees
+
+/** a space placed under another from a different tree, and that tree's words for it */
+export interface Placed { link: string; space: string; under: string; words: PlaceWords | null }
+export type PlaceWords = Omit<Words, "levels">;
+
+/** every standing placing, the earliest of any made twice, leaving out spaces this replica has not or has archived */
+function placings(px: Praxis): Placed[] {
+  const out = new Map<string, Placed>();
+  const here = new Set(live(px).map((s) => s.id));
+  for (const l of px.spaceLinks("holds")) {
+    const key = `${l.item} ${l.to}`;
+    if (!l.gone && here.has(l.item) && here.has(l.to) && !out.has(key))
+      out.set(key, { link: l.id, space: l.to, under: l.item, words: (l.fields.words as PlaceWords | null | undefined) ?? null });
+  }
+  return [...out.values()];
+}
+
+/** the spaces placed under a space from other trees */
+export function placed(px: Praxis, under: string): Placed[] { return placings(px).filter((p) => p.under === under); }
+
+/** every space above one, in its own tree and any it is placed in: what it reports to */
+export function above(px: Praxis, space: string): Set<string> {
+  const all = placings(px), out = new Set<string>();
+  for (const at = [space]; at.length;) {
+    const id = at.pop()!, parent = px.space(id)?.parent;
+    for (const up of [...(parent ? [parent] : []), ...all.filter((p) => p.space === id).map((p) => p.under)])
+      if (!out.has(up)) { out.add(up); at.push(up); }
+  }
+  return out;
+}
+
+/** a space PLACED under a space of another tree too, read there in that tree's words (`words`; none given keeps what it
+ *  had, null empties them). The placing is kept by the space it is placed under. Returns its link's id. */
+export function place(px: Praxis, space: string, under: string, o: { words?: PlaceWords | null } & By = {}): string {
+  const s = px.space(space);
+  if (!s?.form) throw new Error(`no space ${space}`);
+  if (!px.space(under)) throw new Error(`no space ${under}`);
+  if (space === under || above(px, under).has(space)) throw new Error(`${s.title} cannot be placed under itself`);
+  if (s.parent === under) throw new Error(`${s.title} is there already: it was made there`);
+  if (o.words) {
+    const problems = checkWords(s.form, o.words);
+    if ("levels" in o.words) problems.push("a placing renames no levels");
+    if (problems.length) throw new Error(`the words: ${problems.join("; ")}`);
+  }
+  return px.transaction(() => {
+    const had = placed(px, under).find((p) => p.space === space);
+    const link = had?.link ?? px.linkSpace(under, "holds", space, o);
+    if (o.words !== undefined) px.setLink(link, "words", o.words, o);
+    return link;
+  });
+}
+
+/** a space taken out of a tree it was placed in; it stays where it was made */
+export function takeOut(px: Praxis, space: string, under: string, o: By = {}) {
+  const had = px.links(under, "holds").filter((l) => l.to === space);
+  if (!had.length) throw new Error(`${px.space(space)?.title ?? space} is not placed there`);
+  px.transaction(() => { for (const l of had) px.unlink(l.id, o); });
+}
+
+/** the trees a space sits in, its own first: the space it is under there (null at the top), and that tree's root */
+export function treesOf(px: Praxis, space: string): { parent: string | null; root: string; link: string | null }[] {
+  const s = px.space(space);
+  if (!s) throw new Error(`no space ${space}`);
+  const top = (id: string) => {
+    const seen = new Set([id]);
+    for (let up = px.space(id)?.parent; up && px.space(up) && !seen.has(up); up = px.space(up)!.parent) { id = up; seen.add(up); }
+    return id;
+  };
+  return [{ parent: s.parent, root: top(space), link: null },
+    ...placings(px).filter((p) => p.space === space).map((p) => ({ parent: p.under, root: top(p.under), link: p.link }))];
+}
+
+/** a space's form as it is read under another: in the words of the placing that brought it, or a space above it, there */
+export function readIn(px: Praxis, space: string, under: string): Form {
+  const here = new Map(placed(px, under).map((p) => [p.space, p]));
+  const seen = new Set<string>();
+  for (let at: string | null = space; at && !seen.has(at); at = px.space(at)?.parent ?? null) {
+    seen.add(at);
+    const p = here.get(at), form = px.space(space)?.form;
+    if (p && form) return lay(structuredClone(form), p.words ?? {});
+  }
+  throw new Error(`${px.space(space)?.title ?? space} is not in the tree placed under ${px.space(under)?.title ?? under}`);
+}
+
 // ---- the types kept, each an item, so a type has its history and syncs like anything else
 
 /** the form of the space types are kept in */
@@ -212,7 +305,9 @@ const st = (name: string, phase: Phase, title: string) => ({ name, phase, title 
 export const STARTER_TYPES: Form[] = [
   {
     name: "software-tickets", version: 1,
-    tenancy: { type: "Software Tickets", levels: ["Product", "Project"], mode: "hybrid", components: ["board", "calendar", "points", "breath", "reviews"] },
+    tenancy: { type: "Software Tickets", levels: ["Product", "Quest"], mode: "hybrid", components: ["board", "calendar", "points", "breath", "reviews"],
+      // the house's own ladder (T-669, T-710, T-897)
+      terms: { item: "Challenge", part: "Waystep", line: "Step", cycle: "Cycle", kind: "Kind" } },
     kinds: {
       job: { title: "Job", prefix: "JOB", points: 5, fields: { description: { type: "long", title: "Description" } },
         states: [st("backlog", "open", "Backlog"), st("ready", "open", "Ready for Development"), st("in-progress", "doing", "In progress"),

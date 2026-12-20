@@ -7,11 +7,12 @@ export { local, moveBlobs, push, sync, type Exchange, type Peer } from "./exchan
 export { keepBlob, memoryBlobs, takeBlob, type BlobPeer, type BlobStore, type Hasher } from "./blobs.js";
 export { fromExpo, type Db, type ExpoDatabase, type Statement } from "./db.js";
 export { AT, FORMAT, OPS, PROPOSABLE, checkEnvelope, checkEvent, formatFor, formatOf, isLong, type Long, type Op, type PxEvent } from "./events.js";
-export { CORE, COMPONENTS, FIELD_TYPES, LEVELS_MOST, LINK_TYPES, PHASES, PREFIX, RUN_MODES, SHORT, checkForm, type Component,
+export { CORE, COMPONENTS, FIELD_TYPES, LEVELS_MOST, LINK_TYPES, PHASES, PREFIX, RUN_MODES, SHORT, SPACE_LINKS, TERMS, checkForm, checkWords, type Component,
   type FieldDef, type FieldType, type Form, type KindDef, type Own, type Phase, type RunMode, type StateDef, type TenancyDef,
-  type Words } from "./form.js";
-export { checkType, levelOf, makeLevel, makeTenancy, resolve, retype, reword, rootOf, saveType, STARTER_TYPES, statesInUse, tenancies,
-  TYPES, types } from "./tenancy.js";
+  type Terms, type Words } from "./form.js";
+export { above, checkType, levelOf, makeLevel, makeTenancy, place, placed, readIn, resolve, retype, reword, rootOf, saveType, STARTER_TYPES,
+  statesInUse, takeOut, tenancies, treesOf, TYPES, types, type Placed, type PlaceWords } from "./tenancy.js";
+export { carryHome, meet, meetings, pair, pairs, release, type Meeting, type Pair } from "./parallax.js";
 export { Clock, hlcIso, hlcString, parseHlc, type Hlc } from "./hlc.js";
 export { cryptoRandom, derivedId, HASH, sha256, sha256hex, utf8, uuidTime, uuidv7, type Random } from "./ids.js";
 export { between } from "./position.js";
